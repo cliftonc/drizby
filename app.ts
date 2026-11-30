@@ -4,6 +4,7 @@
  */
 
 import { serveStatic } from '@hono/node-server/serve-static'
+import { houstonMiddleware } from '@rocketflare/houston-otel/hono'
 import { createCubeApp } from 'drizzle-cube/adapters/hono'
 import type { DrizzleDatabase } from 'drizzle-cube/server'
 import { and, count, eq, max } from 'drizzle-orm'
@@ -39,6 +40,7 @@ import settingsApp from './src/routes/settings'
 import usersApp from './src/routes/users'
 import { getAIAgentConfig } from './src/services/ai-settings'
 import { connectionManager } from './src/services/connection-manager'
+import { houston, reportError } from './src/services/telemetry'
 
 interface Variables {
   db: DrizzleDatabase
@@ -65,6 +67,13 @@ async function isMcpAppEnabled(): Promise<boolean> {
 }
 
 const app = new Hono<{ Variables: Variables }>()
+
+// Request spans (no-op unless telemetry is configured); health checks are skipped like the logger.
+// onError below logs the error, so the middleware doesn't log it again.
+app.use(
+  '*',
+  houstonMiddleware(houston, { ignore: c => c.req.path === '/health', logErrors: false })
+)
 
 // Middleware — skip logging for health checks to reduce noise
 app.use('*', async (c, next) => {
@@ -424,6 +433,7 @@ app.route('/api/metabase-import', metabaseImportApp)
 // Error handling
 app.onError((err, c) => {
   console.error('Application error:', err)
+  reportError('Application error', err)
   return c.json(
     {
       error: 'Internal server error',

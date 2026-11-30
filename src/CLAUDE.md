@@ -84,7 +84,7 @@ return c.json({ error: 'Not found' }, 404)
 return c.json({ error: 'Validation failed', details: [...] }, 422)
 ```
 
-Log unexpected errors with context — don't swallow them silently.
+Log unexpected errors with context — don't swallow them silently. Alongside `console.error`, call `reportError(message, err, attributes?)` from `services/telemetry.ts` so the error reaches telemetry when it's enabled (a no-op otherwise).
 
 ## Organisation Scoping
 

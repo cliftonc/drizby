@@ -13,6 +13,7 @@ import { connectionManager } from '../services/connection-manager'
 import { maskConnectionString } from '../services/connection-masking'
 import { testDriver } from '../services/driver-factory'
 import { PROVIDERS } from '../services/provider-registry'
+import { reportError } from '../services/telemetry'
 
 interface Variables {
   db: DrizzleDatabase
@@ -180,6 +181,7 @@ app.post('/', adminGuard, async c => {
     )
   } catch (err) {
     console.error(`Failed to initialize new connection ${created.id}:`, err)
+    reportError('Failed to initialize new connection', err, { 'drizby.connection.id': created.id })
   }
 
   return c.json(created, 201)

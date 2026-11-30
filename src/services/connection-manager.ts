@@ -11,6 +11,7 @@ import { connections, cubeDefinitions, schemaFiles } from '../../schema'
 import { maybeDecrypt } from '../auth/encryption'
 import { compileCube, compileSchema } from './cube-compiler'
 import { createDriver } from './driver-factory'
+import { reportError } from './telemetry'
 
 interface ManagedConnection {
   connectionId: number
@@ -53,6 +54,7 @@ class ConnectionManager {
         await this.createConnection(conn.id, conn.connectionString, conn.engineType, conn.provider)
       } catch (err) {
         console.error(`Failed to initialize connection ${conn.id} (${conn.name}):`, err)
+        reportError('Failed to initialize connection', err, { 'drizby.connection.id': conn.id })
       }
     }
   }
@@ -66,6 +68,7 @@ class ConnectionManager {
     // Fire and forget — compilation runs in background
     this.compileAll(db).catch(err => {
       console.error('Background compilation failed:', err)
+      reportError('Background compilation failed', err)
     })
   }
 
