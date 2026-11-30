@@ -4,6 +4,7 @@
  * - POST /explain/analyze — Analyze EXPLAIN plans with AI recommendations
  */
 
+import { traceGenAi } from '@rocketflare/houston-otel/genai'
 import type { DrizzleDatabase, ExplainResult, SecurityContext } from 'drizzle-cube/server'
 import {
   buildExplainAnalysisPrompt,
@@ -13,8 +14,15 @@ import {
 } from 'drizzle-cube/server'
 import { Hono } from 'hono'
 import { extractSecurityContext } from '../auth/security-context'
+import {
+  type GeminiResponse,
+  anthropicUsage,
+  geminiUsage,
+  openaiUsage,
+} from '../services/ai-caller'
 import { getAISettings } from '../services/ai-settings'
 import { connectionManager } from '../services/connection-manager'
+import { houston, reportError } from '../services/telemetry'
 
 interface Variables {
   db: DrizzleDatabase
@@ -32,13 +40,21 @@ async function callAI(
   if (ai.provider === 'anthropic') {
     const Anthropic = (await import('@anthropic-ai/sdk')).default
     const client = new Anthropic({ apiKey: ai.apiKey })
-    const stream = await client.messages.stream({
-      model: ai.model || 'claude-sonnet-4-6',
-      max_tokens: 16384,
-      temperature: 0,
-      messages: [{ role: 'user', content: prompt }],
-    })
-    const response = await stream.finalMessage()
+    const model = ai.model || 'claude-sonnet-4-6'
+    const response = await traceGenAi(
+      houston,
+      { provider: 'anthropic', model, maxTokens: 16384, temperature: 0 },
+      async () => {
+        const stream = await client.messages.stream({
+          model,
+          max_tokens: 16384,
+          temperature: 0,
+          messages: [{ role: 'user', content: prompt }],
+        })
+        return stream.finalMessage()
+      },
+      anthropicUsage
+    )
     const textBlock = response.content.find((b: any) => b.type === 'text')
     if (!textBlock || textBlock.type !== 'text') throw new Error('No text response from AI')
     return textBlock.text
@@ -47,12 +63,19 @@ async function callAI(
   if (ai.provider === 'openai') {
     const OpenAI = (await import('openai')).default
     const client = new OpenAI({ apiKey: ai.apiKey, ...(ai.baseUrl && { baseURL: ai.baseUrl }) })
-    const response = await client.chat.completions.create({
-      model: ai.model || 'gpt-4.1-mini',
-      max_tokens: 16384,
-      temperature: 0,
-      messages: [{ role: 'user', content: prompt }],
-    })
+    const model = ai.model || 'gpt-4.1-mini'
+    const response = await traceGenAi(
+      houston,
+      { provider: 'openai', model, maxTokens: 16384, temperature: 0 },
+      () =>
+        client.chat.completions.create({
+          model,
+          max_tokens: 16384,
+          temperature: 0,
+          messages: [{ role: 'user', content: prompt }],
+        }),
+      openaiUsage
+    )
     const text = response.choices[0]?.message?.content
     if (!text) throw new Error('No text response from AI')
     return text
@@ -61,21 +84,26 @@ async function callAI(
   if (ai.provider === 'google') {
     const model = ai.model || 'gemini-3.1-flash-lite-preview'
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${ai.apiKey}`
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { maxOutputTokens: 16384, temperature: 0 },
-      }),
-    })
-    if (!response.ok) {
-      const errText = await response.text()
-      throw new Error(`AI API error (${response.status}): ${errText.substring(0, 200)}`)
-    }
-    const data = (await response.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-    }
+    const data = await traceGenAi(
+      houston,
+      { provider: 'gcp.gemini', model, maxTokens: 16384, temperature: 0 },
+      async () => {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { maxOutputTokens: 16384, temperature: 0 },
+          }),
+        })
+        if (!response.ok) {
+          const errText = await response.text()
+          throw new Error(`AI API error (${response.status}): ${errText.substring(0, 200)}`)
+        }
+        return (await response.json()) as GeminiResponse
+      },
+      geminiUsage
+    )
     const text = data.candidates?.[0]?.content?.parts
       ?.map((p: { text?: string }) => p.text)
       .join('\n')
@@ -327,6 +355,7 @@ app.post('/explain/analyze', async c => {
     })
   } catch (error: any) {
     console.error('[AI] EXPLAIN analysis error:', error)
+    reportError('EXPLAIN analysis failed', error)
     return c.json({ error: 'Failed to analyze EXPLAIN plan', details: error.message }, 500)
   }
 })
