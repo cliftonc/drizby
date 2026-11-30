@@ -271,5 +271,17 @@ curl -H 'Authorization: Bearer my-secret-dev-key' http://localhost:3461/cubejs-a
 | `APP_URL` | — | Required in production: canonical base URL for OAuth metadata (e.g. `https://drizby.example.com`) |
 | `OAUTH_JWT_SECRET` | — | Required in production: stable JWT signing secret for OAuth tokens |
 | `ENCRYPTION_SECRET` | — | Required in production: AES-256-GCM key for secrets at rest |
+| `HOUSTON_OTLP_ENDPOINT` | — | Optional telemetry: origin of a houston instance to send traces, logs and metrics to |
+| `HOUSTON_API_KEY` | — | Optional telemetry: houston ingest key. Telemetry is off unless this and the endpoint are both set |
+| `HOUSTON_ENABLED` | — | `false` turns telemetry off even with endpoint and key set |
+| `HOUSTON_SERVICE_NAME` | `drizby` | `service.name` on everything sent |
+
+Telemetry (`src/services/telemetry.ts`, `@rocketflare/houston-otel`) is strictly opt-in: nothing is sent unless both
+`HOUSTON_OTLP_ENDPOINT` and `HOUSTON_API_KEY` are set. When on, it sends request spans (`houstonMiddleware` in
+`app.ts`), SQL spans for PostgreSQL user connections (`driver-factory.ts`; query text with literals redacted, never
+parameter values), gen_ai spans for AI calls (provider, model, token counts; never prompts or completions), outbound
+fetch spans (host and redacted path; never headers, bodies or query strings) and error logs (`reportError`).
+Environment comes from `NODE_ENV`, version from `package.json`. In code, use `houston` / `reportError` from
+`src/services/telemetry.ts`; never hardcode an endpoint.
 
 AI provider keys are configured at runtime through the Settings UI and stored in the database.

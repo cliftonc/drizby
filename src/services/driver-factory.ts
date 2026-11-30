@@ -1,10 +1,14 @@
 /**
  * Driver factory — creates database clients and drizzle instances for each provider.
  * Used by both connection-manager (persistent connections) and connection routes (test connections).
+ * PostgreSQL clients (postgres.js and pg-compatible pools) get a SQL span per statement when telemetry is on:
+ * redacted query text only, never parameter values. Other drivers are not traced.
  */
 
+import { instrumentPgPool, instrumentPostgresJs } from '@rocketflare/houston-otel/sql'
 import type { DrizzleDatabase } from 'drizzle-cube/server'
 import { getDefaultProvider, getProvider } from './provider-registry'
+import { houston } from './telemetry'
 
 export interface DriverResult {
   client: any
@@ -54,7 +58,7 @@ export async function createDriver(
     case 'supabase': {
       const { default: postgres } = await tryImport('postgres', 'postgres')
       const { drizzle } = await tryImport('drizzle-orm/postgres-js', 'drizzle-orm')
-      const client = postgres(connectionString)
+      const client = instrumentPostgresJs(houston, postgres(connectionString))
       const db = drizzle(client) as unknown as DrizzleDatabase
       return { client, db, cleanup: () => client.end(), engineType: 'postgres' }
     }
@@ -62,7 +66,7 @@ export async function createDriver(
     case 'node-postgres': {
       const { Pool } = await tryImport('pg', 'pg')
       const { drizzle } = await tryImport('drizzle-orm/node-postgres', 'drizzle-orm')
-      const client = new Pool({ connectionString })
+      const client = instrumentPgPool(houston, new Pool({ connectionString }))
       const db = drizzle(client) as unknown as DrizzleDatabase
       return { client, db, cleanup: () => client.end(), engineType: 'postgres' }
     }
@@ -70,7 +74,7 @@ export async function createDriver(
     case 'neon': {
       const { Pool } = await tryImport('@neondatabase/serverless', '@neondatabase/serverless')
       const { drizzle } = await tryImport('drizzle-orm/neon-serverless', 'drizzle-orm')
-      const client = new Pool({ connectionString })
+      const client = instrumentPgPool(houston, new Pool({ connectionString }))
       const db = drizzle({ client }) as unknown as DrizzleDatabase
       return { client, db, cleanup: () => client.end(), engineType: 'postgres' }
     }
@@ -113,10 +117,13 @@ export async function createDriver(
         )
       }
       const { drizzle } = await tryImport('drizzle-orm/node-postgres', 'drizzle-orm')
-      const client = new AuroraDSQLPool({
-        host: config.host,
-        user: config.user || 'admin',
-      })
+      const client = instrumentPgPool(
+        houston,
+        new AuroraDSQLPool({
+          host: config.host,
+          user: config.user || 'admin',
+        })
+      )
       const db = drizzle(client) as unknown as DrizzleDatabase
       return { client, db, cleanup: () => client.end(), engineType: 'postgres' }
     }

@@ -4,11 +4,17 @@
 
 import 'dotenv/config'
 import { serve } from '@hono/node-server'
+import { instrumentFetch } from '@rocketflare/houston-otel/fetch'
 import app, { initializeConnections } from '../app'
 import { db, runMigrations } from './db/index'
 import { runAutoSetup } from './services/auto-setup'
 import { logEmailConfig } from './services/email'
 import { cleanupExpiredOAuthData } from './services/oauth-cleanup'
+import { houston, reportError } from './services/telemetry'
+
+// Outbound fetch spans (AI providers, email, OAuth); no-op when telemetry is off.
+// traceparent is never sent to third parties (propagateTo defaults to none).
+instrumentFetch(houston)
 
 // Validate required production secrets
 if (process.env.NODE_ENV === 'production' && !process.env.ENCRYPTION_SECRET) {
@@ -40,7 +46,7 @@ async function start() {
   console.log(`Analytics API: http://localhost:${port}/cubejs-api/v1/meta`)
 
   // Start server FIRST so it accepts requests immediately
-  serve({
+  const server = serve({
     fetch: app.fetch,
     port,
   })
@@ -48,23 +54,44 @@ async function start() {
   console.log(`Server running on port ${port}`)
 
   // Initialize connections and compile cubes in the background
-  initializeConnections().catch(err => {
-    console.error('Connection initialization failed:', err)
-  })
+  houston
+    .run(() => houston.span('job initialize-connections', initializeConnections))
+    .catch(err => {
+      console.error('Connection initialization failed:', err)
+      reportError('Connection initialization failed', err)
+    })
 
   // Periodic cleanup of expired OAuth tokens and auth codes (every hour)
-  setInterval(async () => {
-    try {
-      const result = await cleanupExpiredOAuthData(db)
-      if (result.tokens > 0 || result.codes > 0) {
-        console.log(
-          `[oauth-cleanup] Removed ${result.tokens} expired tokens, ${result.codes} expired auth codes`
-        )
-      }
-    } catch (err) {
-      console.error('[oauth-cleanup] Error:', err)
-    }
+  setInterval(() => {
+    houston.run(() =>
+      houston.span('job oauth-cleanup', async () => {
+        try {
+          const result = await cleanupExpiredOAuthData(db)
+          if (result.tokens > 0 || result.codes > 0) {
+            console.log(
+              `[oauth-cleanup] Removed ${result.tokens} expired tokens, ${result.codes} expired auth codes`
+            )
+          }
+        } catch (err) {
+          console.error('[oauth-cleanup] Error:', err)
+          reportError('OAuth cleanup failed', err)
+        }
+      })
+    )
   }, 60 * 60_000).unref()
+
+  // With telemetry on, flush what's pending before exiting. Off, the default signal behaviour is unchanged.
+  if (houston.enabled) {
+    for (const [signal, code] of [
+      ['SIGTERM', 143],
+      ['SIGINT', 130],
+    ] as const) {
+      process.once(signal, () => {
+        server.close()
+        houston.shutdown({ timeoutMs: 5_000 }).finally(() => process.exit(code))
+      })
+    }
+  }
 }
 
 start().catch(err => {

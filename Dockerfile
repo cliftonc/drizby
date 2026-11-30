@@ -66,6 +66,9 @@ ENV NODE_PORT=3462
 #
 # Optional:
 #   RESEND_API_KEY, RESEND_FROM_EMAIL, APP_URL, ADMIN_EMAIL
+#
+# Optional telemetry to a houston instance (off unless both are set; nothing is sent by default):
+#   HOUSTON_OTLP_ENDPOINT, HOUSTON_API_KEY, HOUSTON_ENABLED, HOUSTON_SERVICE_NAME (default drizby)
 ENV APP_NAME=Drizby
 
 EXPOSE 3461

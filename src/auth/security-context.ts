@@ -12,6 +12,7 @@ import type { SecurityContext } from 'drizzle-cube/server'
 import { and, eq, gt } from 'drizzle-orm'
 import { groupTypes, groups, oauthTokens, userGroups, users } from '../../schema'
 import { db } from '../db/index'
+import { reportError } from '../services/telemetry'
 import { getSessionCookie, validateSession } from './session'
 
 /**
@@ -80,6 +81,7 @@ export async function extractSecurityContext(c: any): Promise<SecurityContext> {
     }
   } catch (err) {
     console.error('[security-context] Error resolving user:', err)
+    reportError('Error resolving security context user', err)
   }
 
   if (!userId) {

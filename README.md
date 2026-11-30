@@ -67,6 +67,7 @@ These are not required for a basic local run, but are supported by the app:
 
 - `ADMIN_EMAIL`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` to auto-create the admin account and send a setup/reset email
 - `APP_NAME` to customize instance branding
+- `HOUSTON_OTLP_ENDPOINT` and `HOUSTON_API_KEY` to send traces, logs and metrics to a [houston](https://github.com/rocketflare-dev/houston) instance (optional, off unless both are set; `HOUSTON_ENABLED=false` turns it off, `HOUSTON_SERVICE_NAME` defaults to `drizby`). It sends request, SQL (PostgreSQL connections, redacted query text), AI (model and token counts) and outbound HTTP spans and error logs; never query parameters, prompts, completions, headers or request bodies
 
 ## Build the Docker image yourself
 
